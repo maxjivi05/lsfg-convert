@@ -43,3 +43,14 @@ $(B)/refchain: tests/refchain.cpp tests/vk.h
 
 $(B)/equiv: tests/equiv.cpp tests/vk.h src/dll.cpp src/spirv_rewrite.cpp $(HEADERS)
 	$(CXX) $(CXXFLAGS) -Wno-missing-field-initializers -o $@ $< src/dll.cpp src/spirv_rewrite.cpp $(VK)
+
+$(B)/lsfg-convert-c: src/convert_cli.c src/lsfg_convert.cpp src/compile.cpp $(LIB) $(HEADERS)
+	$(CC) $(CFLAGS) -c -o $(B)/convert_cli.o src/convert_cli.c
+	$(CXX) $(CXXFLAGS) -I$(B)/gen -I$(PSBC)/libpsbc -o $@ $(B)/convert_cli.o src/lsfg_convert.cpp src/compile.cpp $(LIB) $(PSBC)/libpsbc.a -lm -pthread
+
+PS5_CC := $(PS5_PAYLOAD_SDK)/bin/prospero-clang
+PS5_CXX := $(PS5_PAYLOAD_SDK)/bin/prospero-clang++
+
+$(B)/lsfg-convert-ps5.elf: src/convert_cli.c src/lsfg_convert.cpp src/compile.cpp $(LIB) $(HEADERS)
+	$(PS5_CC) -O2 -std=gnu11 -Wall -Wextra -c -o $(B)/convert_cli.ps5.o src/convert_cli.c
+	$(PS5_CXX) -O2 -std=c++17 -Wall -Wextra -I$(B)/gen -I$(PSBC)/libpsbc -Wl,--gc-sections -s -o $@ $(B)/convert_cli.ps5.o src/lsfg_convert.cpp src/compile.cpp $(LIB) $(PSBC)/libpsbc.ps5.a -lpthread
