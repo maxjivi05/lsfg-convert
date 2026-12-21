@@ -40,3 +40,6 @@ REF := $(addprefix $(DROIDDECK_LSFG)/lsfg_,chain.cpp alpha.cpp beta.cpp gamma.cp
 
 $(B)/refchain: tests/refchain.cpp tests/vk.h
 	$(CXX) $(CXXFLAGS) -std=c++20 -w -Itests/shim -I$(DROIDDECK_LSFG) -o $@ $< $(REF) $(VK)
+
+$(B)/equiv: tests/equiv.cpp tests/vk.h src/dll.cpp src/spirv_rewrite.cpp $(HEADERS)
+	$(CXX) $(CXXFLAGS) -Wno-missing-field-initializers -o $@ $< src/dll.cpp src/spirv_rewrite.cpp $(VK)
