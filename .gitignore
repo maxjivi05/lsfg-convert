@@ -1,0 +1,9 @@
+private/
+third_party/
+build/
+__pycache__/
+*.dll
+*.spv
+*.ngs
+*.ngp
+*.dxbc

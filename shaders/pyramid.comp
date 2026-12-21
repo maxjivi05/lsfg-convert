@@ -1,0 +1,62 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0, std140) uniform Block {
+    float phase;
+    uint source;
+    uint transfer;
+    uint space;
+    float ratio;
+    float threshold;
+};
+layout(binding = 1) uniform sampler2D frame;
+layout(binding = 2, rgba8) uniform writeonly image2D level0;
+layout(binding = 3, rgba8) uniform writeonly image2D level1;
+layout(binding = 4, rgba8) uniform writeonly image2D level2;
+layout(binding = 5, rgba8) uniform writeonly image2D level3;
+layout(binding = 6, rgba8) uniform writeonly image2D level4;
+layout(binding = 7, rgba8) uniform writeonly image2D level5;
+layout(binding = 8, rgba8) uniform writeonly image2D level6;
+
+shared vec3 tile[16][16];
+
+vec3 take(ivec2 at, vec2 texel) {
+    vec3 c = textureLod(frame, (vec2(at) + 0.5) * texel, 0.0).rgb;
+    imageStore(level0, at, vec4(c, 0.0));
+    return c;
+}
+
+vec3 quad(ivec2 at, vec2 texel) {
+    ivec2 p = at * 2;
+    vec3 c = (take(p, texel) + take(p + ivec2(1, 0), texel) + take(p + ivec2(0, 1), texel) +
+              take(p + ivec2(1, 1), texel)) * 0.25;
+    imageStore(level1, at, vec4(c, 0.0));
+    return c;
+}
+
+bool reduce(uint step, out vec3 c) {
+    uvec2 at = gl_LocalInvocationID.xy;
+    if ((at.x & (2u * step - 1u)) != 0u || (at.y & (2u * step - 1u)) != 0u) return false;
+    c = (tile[at.y][at.x] + tile[at.y][at.x + step] + tile[at.y + step][at.x] + tile[at.y + step][at.x + step]) * 0.25;
+    tile[at.y][at.x] = c;
+    return true;
+}
+
+void main() {
+    vec2 texel = ratio / vec2(textureSize(frame, 0));
+    ivec2 here = ivec2(gl_GlobalInvocationID.xy), p = here * 2;
+    vec3 c = (quad(p, texel) + quad(p + ivec2(1, 0), texel) + quad(p + ivec2(0, 1), texel) +
+              quad(p + ivec2(1, 1), texel)) * 0.25;
+    imageStore(level2, here, vec4(c, 0.0));
+    tile[gl_LocalInvocationID.y][gl_LocalInvocationID.x] = c;
+    barrier();
+    if (reduce(1u, c)) imageStore(level3, here >> 1, vec4(c, 0.0));
+    barrier();
+    if (reduce(2u, c)) imageStore(level4, here >> 2, vec4(c, 0.0));
+    barrier();
+    if (reduce(4u, c)) imageStore(level5, here >> 3, vec4(c, 0.0));
+    barrier();
+    if (reduce(8u, c)) imageStore(level6, here >> 4, vec4(c, 0.0));
+}
