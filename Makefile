@@ -10,7 +10,8 @@ HEADERS := $(wildcard src/*.h) $(B)/gen/pyramid_spv.h
 VKH ?= third_party/ps5-opengl/third_party/Vulkan-Headers/include
 VK := -I$(VKH) -l:libvulkan.so.1
 
-all: $(B)/lsfg-convert $(B)/packcheck $(B)/rewrite_tool $(B)/packplay
+.PHONY: all
+all: $(B)/lsfg-convert $(B)/lsfg-convert-c $(B)/packcheck $(B)/rewrite_tool $(B)/packplay $(B)/equiv
 
 $(B)/gen/pyramid_spv.h: shaders/pyramid.comp tools/spv2h.py
 	@mkdir -p $(B)/gen
@@ -32,8 +33,6 @@ $(B)/packcheck: tests/packcheck.c
 $(B)/packplay: tests/packplay.cpp tests/vk.h
 	@mkdir -p $(B)
 	$(CXX) $(CXXFLAGS) -Wno-missing-field-initializers -I$(FGNG) -o $@ $< $(VK)
-
-
 
 DROIDDECK_LSFG ?= /nonexistent
 REF := $(addprefix $(DROIDDECK_LSFG)/lsfg_,chain.cpp alpha.cpp beta.cpp gamma.cpp delta.cpp mipmaps.cpp generate.cpp common.cpp shaders.cpp dll.cpp)

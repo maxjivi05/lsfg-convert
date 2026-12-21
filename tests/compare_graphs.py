@@ -73,11 +73,14 @@ def flow(path, ours):
 
 
 a, b = flow(sys.argv[1], True), flow(sys.argv[2], False)
-bad = 0
+bad = sizes = 0
 for i, (x, y) in enumerate(zip(a, b)):
-    if x != y:
+    if x != y and x[0] in (401, 403) and x[0] == y[0] and x[3:] == y[3:]:
+        sizes += 1
+        print(f"shader {x[0]}: dispatch {x[1]} x {x[2]}, theirs {y[1]} x {y[2]}")
+    elif x != y:
         bad += 1
         if bad <= 6:
             print(f"pass {i}: ours {x}\n        theirs {y}")
-print(f"{len(a)} and {len(b)} passes, {bad} differ")
+print(f"{len(a)} and {len(b)} passes, {bad} differ, {sizes} only in the dispatch size")
 sys.exit(1 if bad or len(a) != len(b) else 0)

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <map>
 #include <random>
 
@@ -57,6 +59,12 @@ VkFormat vkFormat(uint32_t f) {
     }
 }
 
+double halfValue(uint32_t h) {
+    const uint32_t e = h >> 10 & 31, m = h & 1023;
+    const double v = e == 31 ? (m ? NAN : INFINITY) : e ? std::ldexp(1024.0 + m, static_cast<int>(e) - 25) : std::ldexp(m, -24);
+    return h & 0x8000 ? -v : v;
+}
+
 std::vector<uint8_t> bytes(const std::vector<uint32_t>& w) {
     const auto* p = reinterpret_cast<const uint8_t*>(w.data());
     return {p, p + w.size() * 4};
@@ -71,7 +79,8 @@ public:
     std::map<std::pair<uint32_t, uint32_t>, vk::Picture> inputs[2];
     std::map<std::tuple<uint32_t, uint32_t, uint32_t>, VkImageView> slices;
     std::mt19937 random{7};
-    size_t compared = 0, wrong = 0;
+    size_t compared = 0, wrong = 0, notNumbers = 0;
+    double gap = 0;
     bool useWhite = true;
 
     vk::Picture& input(uint32_t binding, uint32_t element, bool arrayed) {
@@ -221,6 +230,12 @@ public:
             for (size_t i = 0; i < b.size(); i += wide ? 2 : 1) {
                 const int d = wide ? std::abs((a.at(at + i) | a.at(at + i + 1) << 8) - (b[i] | b[i + 1] << 8)) : std::abs(a.at(at + i) - b[i]);
                 worst = std::max(worst, d);
+                if (d) {
+                    const uint32_t x = a.at(at + i) | (wide ? a.at(at + i + 1) << 8 : 0), y = b[i] | (wide ? b[i + 1] << 8 : 0);
+                    const double g = p.format == VK_FORMAT_R16_UNORM ? d / 65535.0 : wide ? std::fabs(halfValue(x) - halfValue(y)) : d / 255.0;
+                    if (std::isfinite(g)) gap = std::max(gap, g);
+                    else notNumbers++;
+                }
                 compared++, wrong += d != 0;
             }
             stored += std::any_of(b.begin(), b.end(), [](uint8_t c) { return c != 0; });
@@ -246,7 +261,7 @@ int main(int argc, char** argv) {
         Bench bench;
         bench.useWhite = white;
         size_t cases = 0, exact = 0, skipped = 0, stored = 0;
-        std::map<uint32_t, int> off;
+        std::map<uint32_t, std::array<double, 4>> off;
         for (const auto& [id, blob] : shaders) {
             if (!blob.spirv() || id >= kNamed) continue;
             const auto words = blob.words();
@@ -256,10 +271,15 @@ int main(int argc, char** argv) {
                         for (uint32_t index = 0; index < 2; index++) {
                             const uint32_t push[3] = {first, step, direction};
                             try {
+                                bench.gap = 0, bench.notNumbers = 0;
+                                const size_t was = bench.wrong;
                                 const int d = bench.difference(words, push, index, fine, stored);
                                 cases++;
                                 if (d == 0) exact++;
-                                else off[id] = std::max(off[id], d);
+                                else {
+                                    auto& o = off[id];
+                                    o = {std::max(o[0], double(d)), std::max(o[1], bench.gap), o[2] + double(bench.wrong - was), o[3] + double(bench.notNumbers)};
+                                }
                             } catch (const Error&) {
                                 skipped++;
                             }
@@ -267,7 +287,7 @@ int main(int argc, char** argv) {
         }
         std::printf("%s: %zu cases, %zu byte for byte, %zu outside the arrays, %zu images with content\n", bench.gpu.name.c_str(), cases, exact, skipped, stored);
         std::printf("%zu of %zu values differ\n", bench.wrong, bench.compared);
-        for (const auto& [id, d] : off) std::printf("  shader %u: largest difference %d steps\n", id, d);
+        for (const auto& [id, d] : off) std::printf("  shader %u: %.0f values, largest %.0f steps, %.6f in value, %.0f not numbers\n", id, d[2], d[0], d[1], d[3]);
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "equiv: %s\n", e.what());
