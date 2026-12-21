@@ -11,7 +11,7 @@ VKH ?= third_party/ps5-opengl/third_party/Vulkan-Headers/include
 VK := -I$(VKH) -l:libvulkan.so.1
 
 .PHONY: all
-all: $(B)/lsfg-convert $(B)/lsfg-convert-c $(B)/packcheck $(B)/rewrite_tool $(B)/packplay $(B)/equiv
+all: $(B)/lsfg-convert $(B)/lsfg-convert-c $(B)/lsfg-convert-helper $(B)/packcheck $(B)/rewrite_tool $(B)/packplay $(B)/equiv
 
 $(B)/gen/pyramid_spv.h: shaders/pyramid.comp tools/spv2h.py
 	@mkdir -p $(B)/gen
@@ -47,9 +47,17 @@ $(B)/lsfg-convert-c: src/convert_cli.c src/lsfg_convert.cpp src/compile.cpp $(LI
 	$(CC) $(CFLAGS) -c -o $(B)/convert_cli.o src/convert_cli.c
 	$(CXX) $(CXXFLAGS) -I$(B)/gen -I$(PSBC)/libpsbc -o $@ $(B)/convert_cli.o src/lsfg_convert.cpp src/compile.cpp $(LIB) $(PSBC)/libpsbc.a -lm -pthread
 
+$(B)/lsfg-convert-helper: src/console_helper.c src/lsfg_convert.cpp src/compile.cpp $(LIB) $(HEADERS)
+	$(CC) $(CFLAGS) -c -o $(B)/console_helper.o src/console_helper.c
+	$(CXX) $(CXXFLAGS) -I$(B)/gen -I$(PSBC)/libpsbc -o $@ $(B)/console_helper.o src/lsfg_convert.cpp src/compile.cpp $(LIB) $(PSBC)/libpsbc.a -lm -pthread
+
 PS5_CC := $(PS5_PAYLOAD_SDK)/bin/prospero-clang
 PS5_CXX := $(PS5_PAYLOAD_SDK)/bin/prospero-clang++
 
 $(B)/lsfg-convert-ps5.elf: src/convert_cli.c src/lsfg_convert.cpp src/compile.cpp $(LIB) $(HEADERS)
 	$(PS5_CC) -O2 -std=gnu11 -Wall -Wextra -c -o $(B)/convert_cli.ps5.o src/convert_cli.c
 	$(PS5_CXX) -O2 -std=c++17 -Wall -Wextra -I$(B)/gen -I$(PSBC)/libpsbc -Wl,--gc-sections -s -o $@ $(B)/convert_cli.ps5.o src/lsfg_convert.cpp src/compile.cpp $(LIB) $(PSBC)/libpsbc.ps5.a -lpthread
+
+$(B)/lsfg-convert.elf: src/console_helper.c src/lsfg_convert.cpp src/compile.cpp $(LIB) $(HEADERS)
+	$(PS5_CC) -O2 -std=gnu11 -Wall -Wextra -c -o $(B)/console_helper.ps5.o src/console_helper.c
+	$(PS5_CXX) -O2 -std=c++17 -Wall -Wextra -I$(B)/gen -I$(PSBC)/libpsbc -Wl,--gc-sections -s -o $@ $(B)/console_helper.ps5.o src/lsfg_convert.cpp src/compile.cpp $(LIB) $(PSBC)/libpsbc.ps5.a -lpthread

@@ -12,6 +12,10 @@ Models: `3.1`, `3.1-fast`, `4`, `4-fast`. `--fp16` uses the half precision shade
 `lsfg_convert.h` is the same as a library. `make build/lsfg-convert-ps5.elf` builds it for the console with
 `PS5_PAYLOAD_SDK`; `tools/build-android.sh <NDK>` builds it for Android.
 
+`make build/lsfg-convert.elf` builds the helper that [PS5-Tools](https://github.com/maxjivi05/PS5-Tools) starts on the
+console (`src/console_helper.c`). It reads one order from `/data/ps5-tools/lossless`, writes the pack and its result there
+and exits. PS5-Tools accepts only the exact file it knows by SHA-256. `build/lsfg-convert-helper` is the same for a PC.
+
 `tests/run.sh <your .dll> <private folder>` checks packs and plays them on this PC with Vulkan. `tests/equiv.cpp`
 compares every rewritten shader with its original, `tests/compare_graphs.py` the LSFG 4 graph with FGNG's, and
 `tests/refchain.cpp` (`DROIDDECK_LSFG=<folder>`) plays the LSFG 3.1 chain of DroidDeck.
