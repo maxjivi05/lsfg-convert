@@ -63,7 +63,7 @@ std::vector<TableEntry> reflect(const std::vector<uint32_t>& w, uint32_t local[3
 std::vector<uint32_t> plain(const std::vector<uint32_t>& w) {
     std::vector<uint32_t> out(w.begin(), w.begin() + 5);
     for (size_t i = 5; i < w.size(); i += w[i] >> 16) {
-        const bool quiet = w[i] == (2u << 16 | 17u) && (w[i + 1] == 49 || w[i + 1] == 50);
+        const bool quiet = w[i] == (2u << 16 | 17u) && (w[i + 1] == 25 || w[i + 1] == 49 || w[i + 1] == 50 || w[i + 1] == 56);
         if (!quiet) out.insert(out.end(), w.begin() + static_cast<long>(i), w.begin() + static_cast<long>(i + (w[i] >> 16)));
     }
     return out;

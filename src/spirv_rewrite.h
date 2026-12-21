@@ -16,6 +16,8 @@ struct Specialise {
     std::map<uint32_t, uint32_t> push;
     std::map<uint32_t, uint32_t> uniform;
     std::set<uint32_t> whiteBorder;
+    std::set<uint32_t> floatStores;
+    bool fineWeights = false;
 };
 
 enum class Use : uint8_t { Block, Read, Write };

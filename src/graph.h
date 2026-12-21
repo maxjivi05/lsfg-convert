@@ -69,6 +69,8 @@ struct Options {
     Model model = Model::Lsfg31;
     bool half = false;
     bool share = true;
+    bool oldWiring = false;
+    bool fineWeights = false;
 };
 
 Graph buildGraph(const std::map<uint32_t, Blob>& shaders, const Options& options);

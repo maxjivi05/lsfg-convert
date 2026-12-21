@@ -413,6 +413,18 @@ private:
         case OpUGreaterThanEqual: return binary([](U a, U b) -> U { return a >= b; });
         case OpULessThan: return binary([](U a, U b) -> U { return a < b; });
         case OpULessThanEqual: return binary([](U a, U b) -> U { return a <= b; });
+        case OpExtInst: {
+            const uint32_t f = w[4];
+            if (w[3] != glsl || w.size() != 7 || (f != 38 && f != 39 && f != 41 && f != 42)) return out;
+            const Value a = eval(w[5]), b = eval(w[6]);
+            for (uint32_t k = 0; k < n && k < a.size() && k < b.size(); k++) {
+                if (!a[k] || !b[k]) continue;
+                const int32_t x = static_cast<int32_t>(*a[k]), y = static_cast<int32_t>(*b[k]);
+                out[k] = f == 38 ? std::min(*a[k], *b[k]) : f == 41 ? std::max(*a[k], *b[k])
+                         : static_cast<U>(f == 39 ? std::min(x, y) : std::max(x, y));
+            }
+            return out;
+        }
         case OpSelect: {
             const Value c = eval(w[3]), a = eval(w[4]), b = eval(w[5]);
             for (uint32_t k = 0; k < n; k++) {
@@ -567,20 +579,27 @@ private:
     uint32_t floatType() { return findOrAdd(OpTypeFloat, {32}); }
     uint32_t vec(uint32_t scalar, uint32_t n) { return findOrAdd(OpTypeVector, {scalar, n}); }
 
+    static constexpr uint32_t kR16f = 9, kR16 = 14;
+
+    bool asFloatStore(const ImageRef& r) const {
+        return at(r.type).w[7] == 2 && at(r.type).w[8] == kR16 && spec.floatStores.count(r.binding);
+    }
+
     struct Bound {
         uint32_t variable, image, type;
     };
 
     Bound bind(const ImageRef& r, uint32_t layer, bool storage, uint32_t sampler) {
         const Ins& t = at(r.type);
+        const uint32_t format = asFloatStore(r) ? kR16f : t.w[8];
         const uint32_t image =
-            findOrAdd(OpTypeImage, {t.w[2], t.w[3], t.w[4], 0, t.w[6], t.w[7], t.w[8]});
+            findOrAdd(OpTypeImage, {t.w[2], t.w[3], t.w[4], 0, t.w[6], t.w[7], format});
         const uint32_t type = storage ? image : findOrAdd(OpTypeSampledImage, {image});
         Resource key;
         key.use = storage ? Use::Write : Use::Read;
         key.binding = r.binding, key.element = r.element, key.layer = layer;
         key.sampler = storage ? kNone : sampler;
-        key.format = t.w[8];
+        key.format = format;
         const auto hit = variables.find(key);
         if (hit != variables.end()) return {hit->second, image, type};
         const uint32_t pointer = findOrAdd(OpTypePointer, {StorageUniformConstant, type});
@@ -649,6 +668,12 @@ private:
         const uint32_t size = emit(out, OpConvertSToF, f2, {whole});
         uint32_t texel = emit(out, OpFMul, f2, {uv, size});
         if (offset) texel = emit(out, OpFAdd, f2, {texel, emit(out, OpConvertSToF, f2, {offset})});
+        if (!spec.fineWeights) {
+            const uint32_t steps = constant(f, asBits(256.0f)), back = constant(f, asBits(1.0f / 256.0f));
+            const uint32_t scaled = emit(out, OpFAdd, f2, {emit(out, OpVectorTimesScalar, f2, {texel, steps}),
+                                                           emit(out, OpCompositeConstruct, f2, {half, half})});
+            texel = emit(out, OpVectorTimesScalar, f2, {emit(out, OpExtInst, f2, {ext, 8, scaled}), back});
+        }
         const uint32_t halves = emit(out, OpCompositeConstruct, f2, {half, half});
         const uint32_t zeros = emit(out, OpCompositeConstruct, f2, {zero, zero});
         const uint32_t ones = emit(out, OpCompositeConstruct, f2, {one, one});
@@ -661,6 +686,17 @@ private:
         const uint32_t rest = emit(out, OpFSub, f, {one, cover});
         const uint32_t white = emit(out, OpCompositeConstruct, resultType, {rest, rest, rest, rest});
         out.push_back(make(OpFAdd, {resultType, result, raw, white}));
+    }
+
+    uint32_t clampUnit(std::vector<Ins>& out, uint32_t value) {
+        const uint32_t type = typeOf(value), n = components(type), f = n > 1 ? at(type).w[2] : type;
+        uint32_t zero = constant(f, 0), one = constant(f, asBits(1.0f));
+        const uint32_t ext = glslImport();
+        if (n > 1) {
+            zero = emit(out, OpCompositeConstruct, type, std::vector<uint32_t>(n, zero));
+            one = emit(out, OpCompositeConstruct, type, std::vector<uint32_t>(n, one));
+        }
+        return emit(out, OpExtInst, type, {ext, 43, value, zero, one});
     }
 
     void lower() {
@@ -694,6 +730,7 @@ private:
                 if (storage) {
                     const Bound b = bind(r, layer, true, kNone);
                     s.w[k] = emit(out, OpLoad, b.type, {b.variable});
+                    if (asFloatStore(r)) s.w[3] = clampUnit(out, i.w[3]);
                 } else {
                     const auto from = samplerFor.find(std::make_tuple(r.binding, r.element, layer));
                     const Bound b = bind(r, layer, false, from == samplerFor.end() ? kNone : from->second);

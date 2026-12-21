@@ -32,10 +32,13 @@ public:
 
     std::map<uint32_t, Blob> shaders() const {
         std::map<uint32_t, Blob> out;
+        uint32_t named = kNamed;
         each(root, [&](uint32_t type, uint32_t names) {
             if (type != 10 || !(names >> 31)) return;
             each(root + (names & 0x7fffffffu), [&](uint32_t name, uint32_t languages) {
-                if (name >> 31 || !(languages >> 31) || name > 0xffff) return;
+                if (!(languages >> 31)) return;
+                if (name >> 31) name = named++;
+                else if (name > 0xffff) return;
                 each(root + (languages & 0x7fffffffu), [&](uint32_t, uint32_t leaf) {
                     if (leaf >> 31 || out.count(name)) return;
                     Blob b;

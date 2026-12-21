@@ -44,7 +44,9 @@ public:
     };
 
     void pass(List& list, const Call& c, const Find& find) {
-        const Entry& e = entry(c);
+        Call call = c;
+        call.spec.fineWeights = options.fineWeights;
+        const Entry& e = entry(call);
         Pass p;
         p.shader = e.index;
         p.groupsX = c.groupsX, p.groupsY = c.groupsY;
@@ -199,21 +201,22 @@ Ids join(std::initializer_list<Ids> parts) {
 class Lsfg31 {
 public:
     Lsfg31(const std::map<uint32_t, Blob>& shaders, const Options& o)
-        : b(shaders, o), options(o), base(o.half ? 49 : 98), wide(o.model == Model::Lsfg31 ? 2 : 1) {}
+        : b(shaders, o), options(o), base(o.half ? 49 : 98), wide(o.model == Model::Lsfg31 ? 2 : 1),
+          packed(!shaders.count(353) && shaders.count(kNamed)) {}
 
     Graph build() {
         b.graph.states = 3;
         b.graph.block.assign(48, 0);
-        put(b.graph.block, 24, 1.0f / options.flow);
-        put(b.graph.block, 28, 0.5f);
-        put(b.graph.block, 32, 0.5f);
-        b.graph.phaseAt = 28;
+        put(b.graph.block, packed ? 16 : 24, 1.0f / options.flow);
+        put(b.graph.block, packed ? 0 : 28, 0.5f);
+        put(b.graph.block, packed ? 20 : 32, 0.5f);
+        b.graph.phaseAt = packed ? 0 : 28;
         images();
         for (uint32_t state = 0; state < 3; state++) {
             List real, added;
             real.state = added.state = state;
             added.added = true;
-            const uint32_t now = (3 - state) % 3;
+            const uint32_t now = current = (3 - state) % 3;
             shared(real, now);
             generation(added, now);
             b.graph.lists.push_back(std::move(real));
@@ -228,6 +231,8 @@ private:
     Builder b;
     const Options& options;
     const uint32_t base, wide;
+    const bool packed;
+    uint32_t current = 0;
     uint32_t newer = 0, older = 0, out = 0, nothing = 0;
     std::array<uint32_t, kLevels> mip{};
     std::array<Size, kLevels> quarter{}, half{};
@@ -281,8 +286,64 @@ private:
         }
     }
 
+    uint32_t packedId(uint32_t id, bool inDetail) const {
+        if (id == 255) return kNamed;
+        if (id == 256) return 1;
+        const uint32_t at = id == 280 ? (inDetail ? 8 : 3)
+                            : id == 281 ? 17
+                            : id <= 285 ? id - 278
+                            : id <= 289 ? id - 277
+                            : id <= 293 ? id - 277
+                            : id <= 297 ? id - 276
+                                        : id - 276;
+        return at + (wide == 1 ? 24 : 0) + (options.half ? 48 : 0);
+    }
+
+    uint32_t packedImage(const Resource& r) const {
+        const uint32_t slot = r.use == Use::Read ? r.binding - 1 : r.binding, e = r.element, l = r.layer;
+        const uint32_t deep = e + kFirstDetail;
+        if (r.binding == 4) return l == 0 ? newer : older;
+        if (r.binding == 55) return out;
+        switch (slot) {
+        case 5: return mip.at(e);
+        case 7: return alphaA.at(kLevels - 1 - e).at(l);
+        case 9: return alphaB.at(kLevels - 1 - e).at(l);
+        case 11: return alphaC.at(kLevels - 1 - e).at(l);
+        case 13: return feature.at(kLevels - 1 - e).at((l / (2 * wide) + current) % 3).at(l % (2 * wide));
+        case 15: case 19: return betaA.at(l);
+        case 17: case 21: return betaB.at(l);
+        case 23: return motion.at(e);
+        case 25: case 29: return gamma.at(e).a.at(l);
+        case 27: case 31: return gamma.at(e).b.at(l);
+        case 33: return gamma.at(e).out;
+        case 35: case 39: case 47: case 51: return detail.at(deep).a.at(l);
+        case 37: case 41: case 45: case 49: return detail.at(deep).b.at(l);
+        case 43: return detail.at(deep).out;
+        case 53: return detailOut.at(deep);
+        default: throw Error("LSFG 3.1: an image the graph does not know");
+        }
+    }
+
+    void runPacked(List& list, uint32_t id, Size size, uint32_t tile, Border border, uint32_t first,
+                   uint32_t firstDetail) {
+        Builder::Call c;
+        c.id = packedId(id, step.inDetail);
+        for (const uint32_t at : {4u, 8u, 12u}) c.spec.uniform[at] = 0;
+        c.spec.push = {{0, first | firstDetail}, {4, step.at}};
+        c.groupsX = groups(size.w, tile), c.groupsY = groups(size.h, tile);
+        c.edges = {{1, kBlackSampler}, {2, kBlackSampler}, {3, kClampSampler}};
+        if (border == White) c.spec.whiteBorder.insert(2);
+        b.pass(list, c, [&](const Resource& r) { return packedImage(r); });
+    }
+
+    struct Step {
+        uint32_t at = 0;
+        bool inDetail = false;
+    } step;
+
     void run(List& list, uint32_t id, Size size, uint32_t tile, const Ids& reads, const Ids& writes,
              Border border = Black, uint32_t first = 0, uint32_t firstDetail = 0) {
+        if (packed) return runPacked(list, id, size, tile, border, first, firstDetail);
         Builder::Call c;
         c.id = id + base - (id >= 280 && wide == 2 ? 23 : 0);
         for (const uint32_t at : {0u, 4u, 16u, 20u}) c.spec.uniform[at] = 0;
@@ -300,10 +361,10 @@ private:
 
     void shared(List& list, uint32_t now) {
         run(list, 255, flowSize(options), 64, {newer}, Ids(mip.begin(), mip.end()));
-        for (uint32_t l = 0; l < kLevels; l++) run(list, 290, half[l], 8, {mip[l]}, alphaA[l]);
-        for (uint32_t l = 0; l < kLevels; l++) run(list, 291, half[l], 8, alphaA[l], alphaB[l]);
-        for (uint32_t l = 0; l < kLevels; l++) run(list, 292, quarter[l], 8, alphaB[l], alphaC[l]);
-        for (uint32_t l = 0; l < kLevels; l++) run(list, 293, quarter[l], 8, alphaC[l], feature[l][now]);
+        for (uint32_t l = 0; l < kLevels; l++) step = {kLevels - 1 - l, false}, run(list, 290, half[l], 8, {mip[l]}, alphaA[l]);
+        for (uint32_t l = 0; l < kLevels; l++) step = {kLevels - 1 - l, false}, run(list, 291, half[l], 8, alphaA[l], alphaB[l]);
+        for (uint32_t l = 0; l < kLevels; l++) step = {kLevels - 1 - l, false}, run(list, 292, quarter[l], 8, alphaB[l], alphaC[l]);
+        for (uint32_t l = 0; l < kLevels; l++) step = {kLevels - 1 - l, false}, run(list, 293, quarter[l], 8, alphaC[l], feature[l][now]);
         const auto& f = feature[0];
         run(list, 298, quarter[0], 8, join({f[(now + 1) % 3], f[(now + 2) % 3], f[now]}), betaA, White);
         run(list, 299, quarter[0], 8, betaA, betaB);
@@ -313,6 +374,7 @@ private:
     }
 
     void gammaStep(List& list, uint32_t i, uint32_t step, const Ids& frames, uint32_t before, uint32_t flow) {
+        this->step = {i, false};
         const Size s = quarter[kLevels - 1 - i];
         const Net& g = gamma[i];
         const uint32_t first = i == 0;
@@ -325,20 +387,24 @@ private:
     }
 
     void detailStep(List& list, uint32_t i, uint32_t step, const Ids& frames, uint32_t before, uint32_t flow) {
+        this->step = {i - kFirstDetail, true};
         const Size s = quarter[kLevels - 1 - i];
         const Net& d = detail[i];
         const uint32_t first = i == kFirstDetail;
         const Ids most(d.a.begin(), d.a.begin() + 2 * wide), start(d.a.begin(), d.a.begin() + 3);
         const Ids thinA(d.a.begin(), d.a.begin() + wide), thinB(d.b.begin(), d.b.begin() + wide);
-        const uint32_t prior = first ? nothing : before;
+        const bool old = options.oldWiring;
+        const uint32_t prior = first ? nothing : old ? before : detail[i - 1].out;
+        const uint32_t priorFlow = first && old ? nothing : before;
+        const uint32_t firstA = old ? 0 : first, firstB = old ? first : 0;
         const uint32_t priorDetail = first ? nothing : detail[i - 1].out;
         const uint32_t priorExtra = first ? nothing : detailOut[i - 1];
-        if (step == 0) run(list, 280, s, 8, join({frames, {prior}}), start, White, 0, first);
+        if (step == 0) run(list, 280, s, 8, join({frames, {prior}}), start, White, firstA, firstB);
         if (step == 1) run(list, 286, s, 8, start, d.b);
         if (step == 2) run(list, 287, s, 8, d.b, most);
         if (step == 3) run(list, 288, s, 8, most, d.b);
-        if (step == 4) run(list, 289, s, 8, join({d.b, {prior, flow}}), {d.out}, Black, 0, first);
-        if (step == 5) run(list, 281, s, 8, join({frames, {prior, priorDetail}}), thinB, White, 0, first);
+        if (step == 4) run(list, 289, s, 8, join({d.b, {prior, flow}}), {d.out}, Black, firstA, firstB);
+        if (step == 5) run(list, 281, s, 8, join({frames, {priorFlow, priorDetail}}), thinB, White, 0, first);
         if (step == 6) run(list, 294, s, 8, thinB, thinA);
         if (step == 7) run(list, 295, s, 8, thinA, thinB);
         if (step == 8) run(list, 296, s, 8, thinB, thinA);
@@ -486,6 +552,7 @@ private:
         c.id = id + (id >= 104 ? base : 0);
         for (const uint32_t at : {4u, 8u, 12u}) c.spec.uniform[at] = 0;
         c.spec.push = {{0, first}, {4, step}, {8, direction}};
+        c.spec.floatStores = {69, 107};
         c.groupsX = groups(size.w, tileX), c.groupsY = groups(size.h, tileY);
         c.edges = {{1, kBlackSampler}, {3, kClampSampler}};
         b.pass(list, c, [&](const Resource& r) { return find(id, direction, r); });

@@ -16,6 +16,8 @@ struct Blob {
     std::vector<uint32_t> words() const;
 };
 
+constexpr uint32_t kNamed = 0x10000;
+
 std::map<uint32_t, Blob> readShaders(const uint8_t* file, size_t size);
 
 }

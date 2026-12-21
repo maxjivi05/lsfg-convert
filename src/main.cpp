@@ -27,7 +27,7 @@ double seconds() {
 int usage() {
     std::fprintf(stderr,
                  "usage: lsfg-convert <your .dll> <width> <height> <out.ngp> [--model 3.1|3.1-fast|4|4-fast]\n"
-                 "       [--flow <percent>] [--fp16] [--no-share] [--keep <folder>] [--graph-only] [--costs]\n");
+                 "       [--flow <percent>] [--fp16] [--no-share] [--old-wiring] [--fine-weights] [--keep <folder>] [--graph-only] [--costs]\n");
     return 2;
 }
 
@@ -53,6 +53,8 @@ int main(int argc, char** argv) {
         } else if (a == "--flow") o.flow = static_cast<float>(std::atof(next().c_str()) / 100.0);
         else if (a == "--fp16") o.half = true;
         else if (a == "--no-share") o.share = false;
+        else if (a == "--old-wiring") o.oldWiring = true;
+        else if (a == "--fine-weights") o.fineWeights = true;
         else if (a == "--keep") keep = next();
         else if (a == "--graph-only") only = true;
         else if (a == "--costs") costs = true;
